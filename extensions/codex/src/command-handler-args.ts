@@ -147,6 +147,10 @@ export function isMenuVerb(rest: readonly string[]): boolean {
   return rest.length === 1 && (rest[0] ?? "").trim().toLowerCase() === "menu";
 }
 
+function normalizeOptionDash(value: string): string {
+  return value.replace(/^[–—]/u, "--");
+}
+
 export function splitArgs(value: string | undefined): string[] {
   const input = value ?? "";
   const args: string[] = [];
@@ -182,7 +186,7 @@ export function splitArgs(value: string | undefined): string[] {
     }
     if (/\s/.test(char)) {
       if (tokenStarted) {
-        args.push(current);
+        args.push(normalizeOptionDash(current));
         current = "";
         tokenStarted = false;
       }
@@ -195,7 +199,7 @@ export function splitArgs(value: string | undefined): string[] {
     current += "\\";
   }
   if (tokenStarted) {
-    args.push(current);
+    args.push(normalizeOptionDash(current));
   }
   return args;
 }

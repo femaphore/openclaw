@@ -956,7 +956,7 @@ describe("codex command", () => {
       },
     }));
 
-    const result = await runCommand("sessions --host mb-m5 bridge", { listCodexCliSessionsOnNode });
+    const result = await runCommand("sessions —host mb-m5 bridge", { listCodexCliSessionsOnNode });
 
     expect(result.text).toContain("Codex CLI sessions on mb-m5 / mb-m5:");
     expect(result.text).toContain("019e2007-1f7e-7eb1-a42b-8c01f4b9b5cd");
@@ -1035,7 +1035,7 @@ describe("codex command", () => {
     await expect(
       handleCodexCommand(
         createNodeExecContext(
-          "resume 019e2007-1f7e-7eb1-a42b-8c01f4b9b5cd --host mb-m5 --bind here",
+          "resume 019e2007-1f7e-7eb1-a42b-8c01f4b9b5cd —host mb-m5 —bind here",
           undefined,
           { requestConversationBinding },
         ),
