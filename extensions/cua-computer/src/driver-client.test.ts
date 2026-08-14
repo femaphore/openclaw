@@ -93,6 +93,54 @@ describe("CUA Driver direct session", () => {
     expect(mocks.endSession).toHaveBeenCalledWith({ session: sessionOptions.publicSession });
   });
 
+  it("renews an expired trusted session and retries the operation once", async () => {
+    mocks.getDesktopState
+      .mockResolvedValueOnce({
+        isError: true,
+        errorCode: "permission_denied",
+        text: "Permission denied: authorization context expired",
+      })
+      .mockResolvedValueOnce({});
+    const driver = createCuaDriver({ loadSdk: () => sdk as never });
+
+    expect(driver.isAvailable()).toBe(true);
+    const initialGeneration = driver.generation;
+    await expect(driver.getDesktopState()).resolves.toEqual({});
+
+    expect(mocks.createTrustedSession).toHaveBeenCalledTimes(2);
+    expect(mocks.startSession).toHaveBeenCalledTimes(2);
+    expect(mocks.getDesktopState).toHaveBeenCalledTimes(2);
+    expect(driver.generation).not.toBe(initialGeneration);
+    expect(mocks.createTrustedSession.mock.calls[0]?.[1].publicSession).not.toBe(
+      mocks.createTrustedSession.mock.calls[1]?.[1].publicSession,
+    );
+
+    await driver.dispose();
+    expect(mocks.close).toHaveBeenCalledTimes(2);
+  });
+
+  it("renews a trusted handle that expires before its session starts", async () => {
+    mocks.startSession
+      .mockRejectedValueOnce(
+        Object.assign(new Error("DriverError.Tool"), {
+          inner: {
+            errorCode: "permission_denied",
+            message: "Permission denied: authorization context expired",
+          },
+        }),
+      )
+      .mockResolvedValueOnce({});
+    const driver = createCuaDriver({ loadSdk: () => sdk as never });
+
+    await expect(driver.getDesktopState()).resolves.toEqual({});
+
+    expect(mocks.createTrustedSession).toHaveBeenCalledTimes(2);
+    expect(mocks.startSession).toHaveBeenCalledTimes(2);
+    expect(mocks.getDesktopState).toHaveBeenCalledOnce();
+
+    await driver.dispose();
+  });
+
   it("keeps a missing native desktop library behind command availability", async () => {
     const loadSdk = vi.fn(() => {
       throw new Error("libX11.so.6: cannot open shared object file");

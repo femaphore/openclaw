@@ -23,5 +23,10 @@ export default definePluginEntry({
     for (const command of createCuaComputerCommands()) {
       api.registerNodeHostCommand(command);
     }
+    api.registerNodeInvokePolicy({
+      commands: ["computer.act"],
+      dangerous: true,
+      handle: async (ctx) => await ctx.invokeNode(),
+    });
   },
 });

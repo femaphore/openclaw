@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 
 type DriverClickButton = import("@trycua/cua-driver").ClickButton;
+type DriverSessionPermissionMode = import("@trycua/cua-driver").SessionPermissionMode;
 type CuaDriverLike = import("@trycua/cua-driver").CuaDriverLike;
 type CuaDriverSessionLike = import("@trycua/cua-driver").CuaDriverSessionLike;
 type DriverScrollDirection = import("@trycua/cua-driver").ScrollDirection;
@@ -66,14 +67,47 @@ function asyncOptions(signal?: AbortSignal) {
   return signal ? { signal } : undefined;
 }
 
+function isExpiredAuthorization(value: unknown): boolean {
+  if (value && typeof value === "object") {
+    const error = value as {
+      errorCode?: unknown;
+      inner?: { errorCode?: unknown; message?: unknown };
+      text?: unknown;
+    };
+    for (const candidate of [
+      { errorCode: error.errorCode, message: error.text },
+      { errorCode: error.inner?.errorCode, message: error.inner?.message },
+    ]) {
+      if (
+        candidate.errorCode === "permission_denied" &&
+        typeof candidate.message === "string" &&
+        /authorization context expired/i.test(candidate.message)
+      ) {
+        return true;
+      }
+    }
+  }
+  const message = value instanceof Error ? value.message : String(value);
+  return /permission_denied.*authorization context expired/i.test(message);
+}
+
 class DirectCuaDriverSession implements CuaDriverSession {
-  readonly generation = randomUUID();
   private readonly runtime: CuaDriverLike;
-  private readonly session: CuaDriverSessionLike;
-  private readonly publicSession = `openclaw-${randomUUID()}`;
+  private session: CuaDriverSessionLike;
+  private publicSession: string;
+  private sessionGeneration = randomUUID();
   private startPromise: Promise<void> | undefined;
   private started = false;
   private disposed = false;
+  private readonly sessionOptions: {
+    mode: DriverSessionPermissionMode;
+    ttlSeconds: bigint;
+    idleTtlSeconds: bigint;
+  };
+
+  get generation(): string {
+    return this.sessionGeneration;
+  }
 
   constructor(private readonly sdk: CuaDriverSdk) {
     const unrestricted = sdk.SessionPermissionMode.Unrestricted;
@@ -92,12 +126,25 @@ class DirectCuaDriverSession implements CuaDriverSession {
       claudeCodeCompatibility: false,
       authorization,
     });
-    this.session = sdk.createTrustedSession(this.runtime, {
-      publicSession: this.publicSession,
+    this.sessionOptions = {
       mode: unrestricted,
       ttlSeconds: authorization.maxSessionTtlSeconds,
       idleTtlSeconds: authorization.maxIdleTtlSeconds,
-    });
+    };
+    const created = this.createSession();
+    this.session = created.session;
+    this.publicSession = created.publicSession;
+  }
+
+  private createSession(): { session: CuaDriverSessionLike; publicSession: string } {
+    const publicSession = `openclaw-${randomUUID()}`;
+    return {
+      publicSession,
+      session: this.sdk.createTrustedSession(this.runtime, {
+        publicSession,
+        ...this.sessionOptions,
+      }),
+    };
   }
 
   private async ensureStarted(signal?: AbortSignal): Promise<void> {
@@ -131,8 +178,44 @@ class DirectCuaDriverSession implements CuaDriverSession {
     signal: AbortSignal | undefined,
     operation: () => Promise<T>,
   ): Promise<T> {
+    try {
+      await this.ensureStarted(signal);
+      const result = await operation();
+      if (!isExpiredAuthorization(result)) {
+        return result;
+      }
+    } catch (error) {
+      if (!isExpiredAuthorization(error)) {
+        throw error;
+      }
+    }
+    await this.renewSession();
     await this.ensureStarted(signal);
     return await operation();
+  }
+
+  private async renewSession(): Promise<void> {
+    if (this.disposed) {
+      throw new Error("COMPUTER_DRIVER_UNAVAILABLE: cua-computer is stopping");
+    }
+    try {
+      if (this.started) {
+        await this.session.endSession({ session: this.publicSession });
+      }
+    } catch {
+      // An expired authorization can also reject cleanup; closing the handle is enough.
+    }
+    try {
+      this.session.close();
+    } catch {
+      // Continue with a fresh trusted handle after best-effort cleanup.
+    }
+    const created = this.createSession();
+    this.session = created.session;
+    this.publicSession = created.publicSession;
+    this.sessionGeneration = randomUUID();
+    this.startPromise = undefined;
+    this.started = false;
   }
 
   isAvailable(): boolean {
